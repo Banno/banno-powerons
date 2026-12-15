@@ -49,6 +49,9 @@
 **  Modification History:
 **   Ver. 2.0.0  05/01/2026 R. Robison: Original V2 version of Loan Payment Skip PowerOn
 **               * Feature set based on: BANNO.LOANPAYMENT.SKIP.V1.POW Ver. 1.3.1 02/19/2026: JKeenan – Banno
+**   Ver. 2.0.1  12/15/2026 R. Robison: Merged in updates from version Ver. 1.3.2/Banno CUS-4499
+**                          Modified to use Share and Loan nicknames when available instead
+**                          of the Share and Loan descriptions
 **                       
 **    
 *]
@@ -61,12 +64,12 @@ DEFINE
  #INCLUDE "RD.GETDATA.DEF"
  #INCLUDE "RB.LISTEXPAND.DEF"
 
- BNOLASTMODDATE            = '05/01/26'
- BNOLASTMODTIME            = "11:30 MT"
+ BNOLASTMODDATE            = '12/15/26'
+ BNOLASTMODTIME            = "09:30 MT"
  BNOPROGRAMNAME            = "BANNO.LOANPAYMENT.SKIP.V2.POW"
  BNOCFGFILENAME            = "BANNO.LOANPAYMENT.SKIP.V2.CFG"
- BNOPROGRAMVERSION         = "2.0.0"
- BNOPROGRAMNOTE1           = "V2 version of loan skip a pay"
+ BNOPROGRAMVERSION         = "2.0.1"
+ BNOPROGRAMNOTE1           = "share and loan nickname support"
  BNOPROGRAMNOTE2           = ""
 
  BNODEBUGPRINTINFODAYS     = 60
@@ -986,7 +989,9 @@ PROCEDURE VALIDATEFEESHAREID
                         PARAMELIGFEETYPES(SHARE:TYPE)=TRUE)
     DO
      SHAREFOUND=TRUE
-     BNOTEXT=SHARE:DESCRIPTION
+     BNOTEXT=SHARE:NICKNAME
+     IF BNOTEXT="" THEN
+      BNOTEXT=SHARE:DESCRIPTION
      CALL BNOCLEANUPTEXT
      FEESHAREDESCRIPTION=BNOTEXT
     END
@@ -1592,7 +1597,10 @@ PROCEDURE GETSKIPCRITERIA
    LDUEDATE=LOAN:DUEDATE
    LPAYMENT=LOAN:PAYMENT
    LMATURITYDATE=LOAN:MATURITYDATE
-   BNOTEXT=LOAN:DESCRIPTION
+   
+   BNOTEXT=LOAN:NICKNAME
+   IF BNOTEXT="" THEN
+    BNOTEXT=LOAN:DESCRIPTION
    CALL BNOCLEANUPTEXT
    LDESCRIPTION=BNOTEXT
 
@@ -2416,10 +2424,12 @@ PROCEDURE AVAILABLESHARES
 
    CALL JSONOBJ
 
-   BNOTEXT=SHARE:DESCRIPTION
+   BNOTEXT=SHARE:NICKNAME
+   IF BNOTEXT="" THEN
+    BNOTEXT=SHARE:DESCRIPTION
    CALL BNOCLEANUPTEXT
+
    JSONPROPNAME="name"
-   
    CALL JSONPROPFIRST
    PRINT QQ+BNOTEXT+QQ
    NEWLINE 
