@@ -102,19 +102,22 @@
 **   Ver. 4.4.0  10/09/2026 R. Robison:
 **               * Add error display message support for error 507
 **               * Added verified property to savedRecipients
-**   Ver. 4.5.0  11/02/2026 T. Kainz:
-**               * cus-5009 Retail Org Update. A value passed back in @RGUSERNUM2 represents the name
-**                 locator of the member logging in. The locator is used to find the related name record
-**                 to retrieve the associated SSN. THe SSN is then used to determine which shares/loans
-**                 are added to the transfer 'from' list based on the logic mapping chart below.
-**                 * If there is no locator record passed back, the list build is based off prior version
-**                   (VER. 1.0)
-**                 * If there is a locator but the SSN could not be retrieved, an error message will be
-**                   returned
-**                 * If there is a locator and the resulting SSN retrieved, the SSN is then used to
-**                   determine which shares/loans are added to the transfer 'from' list.
+**   Ver. 4.5.0  12/28/2026 T. Kainz:
+**               * cus-5009 Retail Org Update.
+**                 * The value returned in @RGUSERNUM2 represents the name locator of the
+**                   member logging in. This locator is used to find the corresponding name record
+**                   and retrieve the member's SSN. The following logic determines how the
+**                   transfer 'from' list is populated:
+**                   * If no name locator is returned, the list is built using the existing
+**                     logic prior to the Retail/Org update.
+**                   * If a name locator is returned but the associated SSN cannot be retrieved,
+**                     an error message is returned.
+**                   * If a name locator is returned and the associated SSN is successfully
+**                     retrieved, the SSN is used to determine which shares/loans are included
+**                     in the transfer 'from' list based on the logic mapping chart below.
+**               * Added warning code validation at the share and loan levels.
+**               * Removed all references and logic related to external loans.
 **
-**                   LOGIC MAPPING Used when @RGUSERNUM2 passes back a valid name locator to target
 **           |---------------------------------------------------------------------------------------------|
 **           | Org Membership* | Linked Member* |                                                          |
 **           |   (home acct)   |  (alt account) |    Account & Share/Loan Access                           |
@@ -129,8 +132,9 @@
 **           |                 |                |  * All non-certificate shares on the alternate account   |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           |    Primary      |  Non-Primary   |  * All shares, loans on home account                     |
-**           |                 |   non-joint    |  * Only shares and loans which have the member’s name    |
-**           |                 |                |    (SSN) under them as an approved name type             |
+**           |                 | Non-Acct Joint |  * Only shares and loans on the alternate account        |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | Acct Lvl Joint  |     None       |  * All non-certificate shares on the home account        |
 **           |-----------------|----------------|----------------------------------------------------------|
@@ -141,16 +145,39 @@
 **           |                 |                |  * All non-certificate shares on the alternate account   |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | Acct Lvl Joint  |  Non-Primary   |  * All non-certificate shares on the home account        |
-**           |                 |   non-joint    |  * Only shares and loans which have the member’s name    |
-**           |                 |                |    (SSN) under them as an approved name type             |
+**           |                 | Non-Acct Joint |  * Only shares and loans on the alternate account        |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |     None       |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |    Primary     |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * All shares and loans on the alternate account         |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    | Acct Lvl Joint |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * All non-certificate shares on the alternate account   |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |  Non-Primary   |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     | Non-Acct Joint |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * Only shares and loans on the alternet account         |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
+**           |-----------------|----------------|----------------------------------------------------------|
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | When evaluating an alternate (cross) account, where the targeted SSN does not appear as     |
 **           | a primary or joint name record at the account level, a share or loan will only be added  to |
 **           | the share/loan list if an eligible name type record is found with the targeted SSN under the|
-**           | share or loan.                                                                              |
+**           | share or loanand if it's one of the approved name types (Cofiguration Letter file setting)  |
 **           |---------------------------------------------------------------------------------------------|
 **           | * Note: Org Membership refers to the current (home) account being accessed. Linked Member   |
-**           |   refers to an alternet account linked to the home account via Preference Access record(s)  |
+**           |   refers to an alternate account linked to the home account via Preference Access record(s) |
 **           |---------------------------------------------------------------------------------------------|
 **
 *]
@@ -162,15 +189,15 @@ TARGET=ACCOUNT
 DEFINE
  #INCLUDE "RD.GETDATA.DEF"
  #INCLUDE "RB.LISTEXPAND.DEF"
- #INCLUDE "BNOLB.SLLISTBUILD.DEF"
+ #INCLUDE "BNOLB.SLLISTBUILD.M2M.DEF"
 
- BNOLASTMODDATE            = '11/02/26'
- BNOLASTMODTIME            = "11:30 MST"
+ BNOLASTMODDATE            = '12/28/26'
+ BNOLASTMODTIME            = "12:00 MST"
  BNOPROGRAMNAME            = "BANNO.M2MTRANSFERS.V4.POW"
  BNOCFGFILENAME            = "BANNO.M2MTRANSFERS.V4.CFG"
  BNOPROGRAMVERSION         = "4.5.0"
- BNOPROGRAMNOTE1           = "Update for Retail Orgs."
- BNOPROGRAMNOTE2           = "SSN based share/loan list build"
+ BNOPROGRAMNOTE1           = "Update for Retail Orgs: SSN based share/loan list build. "
+ BNOPROGRAMNOTE2           = "S/L Warning code params added. Ext. Loan references removed."
 
  BNODEBUGPRINTINFODAYS     = 60
  BNODEBUGINCLUDEPARAMS     = 1
@@ -376,6 +403,7 @@ DEFINE
  TARGETSLCLOSECODATE       = DATE
  SOONESTAVAILABLE          = NUMBER
  INELIGACCTWARNING         = NUMBER
+ INELIGSLWARNING           = NUMBER
  MD5HASHKEY                = CHARACTER
  FIRST                     = NUMBER
  TRACKINGLOC               = NUMBER
@@ -494,8 +522,11 @@ DEFINE
  PARAMNAME                 = CHARACTER
  PARAMNTSLTYPE             = NUMBER
  PARAMVALIDATIONNAMETYPES  = CHARACTER
+ PARAMSSNMATCHNAMETYPES    = CHARACTER
  PARAMWARNINGSACCTLIST     = CHARACTER
  PARAMWARNINGSACCT         = NUMBER ARRAY(999)
+
+
 
 [* New Parameter 4.1.0 7/2/2026
 *]
@@ -715,6 +746,7 @@ DEFINE
  TARGETLOANZEROPAYOFF      = 11
  TARGETINVALIDIRSCODE      = 12
  TARGETACCTWARNING         = 13
+ TARGETSLWARNING           = 14
 
  ALLOWEDITFALSE            = 0
  ALLOWEDITTRUE             = 1
@@ -737,8 +769,10 @@ DEFINE
  BNOTFCHR                  = CHARACTER ARRAY(1)
  TESTACCOUNT               = NUMBER
  RETURNNOTHING             = NUMBER
- LISTBUILDBASISCHR         = CHARACTER ARRAY(1)
- PARAMVALIDNAMETYPES       = CHARACTER
+
+ VALIDATIONNAMETYPES       = NUMBER ARRAY(99)
+
+
 END [DEFINE]
 
 SETUP
@@ -778,6 +812,8 @@ SETUP
 [* 600 Range for custom
 *]
  BNOERRCODE=BNOERRCODEMBRVERIFYWC    BNOERRMESSAGE="Recip acct warning code found"
+ CALL BNOERRADD
+ BNOERRCODE=BNOERRCODEMBRVERIFYWC    BNOERRMESSAGE="S/L warning code found"
  CALL BNOERRADD
 
  [*  Set any errors that support display messages
@@ -1142,8 +1178,8 @@ PROCEDURE SETUPDATA
  TRANSFERFREQCHR(TRANFREQSTD,13)="bimonthly"
  TRANSFERFREQCHR(TRANFREQALT,13)=""
 
- LISTBUILDBASISCHR(BNOLISTBUILDBASISPRIMARY)="by Primary"
- LISTBUILDBASISCHR(BNOLISTBUILDBASISSSN)="by SSN"
+ BNOLISTBUILDBASISCHR(BNOLISTBUILDBASISPRIMARY)="by Primary"
+ BNOLISTBUILDBASISCHR(BNOLISTBUILDBASISSSN)="by SSN"
 END [PROCEDURE]
 
 PROCEDURE INITIALIZEDATA
@@ -1786,7 +1822,6 @@ PROCEDURE BUILDSHARELOANLIST
  BNOEXCLUDELOANTYPELIST="none"
  BNOINCLUDECLOSED=FALSE
  BNOINCLUDECHARGEDOFF=FALSE
- BNOINCLUDEEXTLOANS=FALSE
  BNOACCESSTYPE=BNOACCESSTYPEXFEROUT
  BNOAVAILCALCMETHOD=0
 
@@ -1872,6 +1907,7 @@ PROCEDURE BUILDRECIPLIST
                                 EXTERNALACCOUNT:STATUS=2 [AND
                                 EXTERNALACCOUNT:EXPIRATIONDATE=DATENULL])
   DO
+
    IF RECIPCOUNT<RECIPMAX THEN
     DO
      RECIPCOUNT=RECIPCOUNT+1
@@ -1894,10 +1930,12 @@ PROCEDURE BUILDRECIPLIST
   DO
    VALIDATETGTMEMBERNUM=SEGMENT(RECIPACCOUNT(RECIPINDEX),1,10)
    VALIDATETGTSLIDTYPE=SLIDTYPEUNDEFINED
+
    IF UPPERCASE(SEGMENT(RECIPACCOUNT(RECIPINDEX),11,11))=SLIDTYPESHARECHR THEN
     VALIDATETGTSLIDTYPE=SLIDTYPESHARE
    ELSE IF UPPERCASE(SEGMENT(RECIPACCOUNT(RECIPINDEX),11,11))=SLIDTYPELOANCHR THEN
     VALIDATETGTSLIDTYPE=SLIDTYPELOAN
+
    VALIDATETGTFIRST3=RECIPNAME(RECIPINDEX)
    VALIDATETGTSLID=SEGMENT(RECIPACCOUNT(RECIPINDEX),12,LENGTH(RECIPACCOUNT(RECIPINDEX)))
    CALL VALIDATETARGETACCOUNT
@@ -1916,8 +1954,26 @@ PROCEDURE BUILDSLTRANSFERLIST
 
  WHILELIMIT=2000000
  TRANCOUNT=0
+
+ BNOSLWARNINGFOUND=FALSE
  FOR EACH SHARE WITH (SHARE:CLOSEDATE=DATENULL)
   DO
+   TMPLOOP=1
+   WHILE BNOSLWARNINGFOUND=FALSE AND
+         TMPLOOP<=MAXWARNINGTYPES
+    DO
+     IF BNOWARNINGSSHARE(TMPLOOP)=TRUE AND
+        ANYWARNING(SHARE,TMPLOOP) THEN
+      DO
+       BNOSLWARNINGFOUND=TRUE
+       BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" share "+SHARE:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+       CALL BNODEBUGMSGADD
+      END
+     TMPLOOP=TMPLOOP+1
+ 
+    END [WHILE BNOSLWARNINGFOUND=FALSE]
+
    FOR EACH SHARE TRANSFER WITH (SHARE TRANSFER:TYPE=3 AND
                                 (SHARE TRANSFER:EXPIRATIONDATE=DATENULL OR
                                  SHARE TRANSFER:EXPIRATIONDATE>SYSTEMDATE) AND
@@ -2314,6 +2370,10 @@ PROCEDURE VALIDATEACCOUNT
    BNOERRORMODIFIER=FORMAT("Acct Type 9999",ACCOUNT:TYPE)
   END
 
+ BNODEBUGMSG=FORMAT("TESTING FOR VALID ACCOUNT TYPE:999   ",ACCOUNT:TYPE)+ 
+             FORMAT("BNOERRORCODE=999",BNOERRORCODE)
+ CALL BNODEBUGMSGADD
+
  TMPLOOP=1
  WHILE BNOERRORCODE=0 AND TMPLOOP<=MAXWARNINGTYPES
   DO
@@ -2403,7 +2463,7 @@ PROCEDURE VALIDATETARGETACCOUNT
 [* Validate the first three characters of the last name against eligible name records.
 *]
      NAMEFOUND=FALSE
-     FOR EACH NAME WITH (CHARACTERSEARCH(PARAMVALIDATIONNAMETYPES,FORMAT("99",NAME:TYPE))>0)
+     FOR EACH NAME WITH (VALIDATIONNAMETYPES(NAME:TYPE)=TRUE)
       DO
        TESTNAME=NAME:LAST
        CALL VALIDATENAME
@@ -2493,7 +2553,26 @@ PROCEDURE VALIDATETARGETACCOUNT
            CALL CHECKFORINVALIDCHARS
            VALIDATESLDESCRIPTION=CHARCHECKRETURN
           END
-        END
+
+         IF VALIDATESTATUS=TARGETVERIFIED THEN
+          DO
+           TMPLOOP=1
+           WHILE VALIDATESTATUS=TARGETVERIFIED AND
+                 TMPLOOP<=MAXWARNINGTYPES
+            DO
+             IF BNOWARNINGSSHARE(TMPLOOP)=TRUE AND
+                ANYWARNING(SHARE,TMPLOOP) THEN
+              DO
+               VALIDATESTATUS=TARGETSLWARNING
+               BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" share "+SHARE:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+               CALL BNODEBUGMSGADD
+               INELIGSLWARNING=TMPLOOP
+              END
+             TMPLOOP=TMPLOOP+1
+            END
+          END
+        END [FOR EACH SHARE]
        UNTIL SLFOUND=TRUE
 
        IF SLFOUND=FALSE THEN
@@ -2557,10 +2636,33 @@ PROCEDURE VALIDATETARGETACCOUNT
            CALL CHECKFORINVALIDCHARS
            VALIDATESLDESCRIPTION=CHARCHECKRETURN
           END
+
+         BNOSLWARNINGFOUND=FALSE
+         IF VALIDATESTATUS=TARGETVERIFIED THEN
+          DO
+           TMPLOOP=1
+           WHILE VALIDATESTATUS=TARGETVERIFIED AND
+                 TMPLOOP<=MAXWARNINGTYPES
+            DO
+             IF BNOWARNINGSLOAN(TMPLOOP)=TRUE AND
+                ANYWARNING(LOAN,TMPLOOP) THEN
+              DO
+               VALIDATESTATUS=TARGETSLWARNING
+               BNOSLWARNINGFOUND=TRUE
+	       BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" loan "+LOAN:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+               CALL BNODEBUGMSGADD
+               INELIGSLWARNING=TMPLOOP 
+              END
+
+             TMPLOOP=TMPLOOP+1
+            END
+          END
         END
        UNTIL SLFOUND=TRUE
 
-       IF SLFOUND=FALSE THEN
+       IF SLFOUND=FALSE AND
+          BNOSLWARNINGFOUND=FALSE THEN
         VALIDATESTATUS=TARGETNOTFOUNDBYSLID
       END
     END [FOR ACCOUNT]
@@ -2648,6 +2750,12 @@ PROCEDURE SETERRORCODEBYVALIDATESTATUS
  ELSE IF VALIDATESTATUS=TARGETINVALIDIRSCODE THEN
   BNOERRORMODIFIER=BNOERRMODINVIRSCODE
  ELSE IF VALIDATESTATUS=TARGETACCTWARNING THEN
+  DO
+   BNOERRORCODE=BNOERRCODEMBRVERIFYWC
+   BNOERRORMODIFIER=BNOERRMODWARNINGFOUND
+   BNOERRORMODIFIER=FORMAT("Warning found - 999",INELIGACCTWARNING)
+  END
+ ELSE IF VALIDATESTATUS=TARGETSLWARNING THEN
   DO
    BNOERRORCODE=BNOERRCODEMBRVERIFYWC
    BNOERRORMODIFIER=BNOERRMODWARNINGFOUND
@@ -2770,6 +2878,7 @@ PROCEDURE BNOINITPARAMVALS
  PARAMALLOWEDIT=ALLOWEDITFALSE
  PARAMEDITUSERSLIST="none"
  PARAMVALIDATIONNAMETYPES="00,01,05,06,07,08,09"
+ PARAMSSNMATCHNAMETYPES="00,01,05,06,07,08,09"
  PARAMALLOWABLESHARECODES(SHARECODESAVINGS)=TRUE
  PARAMALLOWABLESHARECODES(SHARECODEDRAFT)=TRUE
  PARAMALLOWABLESHARECODES(SHARECODECERT)=FALSE
@@ -2846,6 +2955,20 @@ PROCEDURE BNOSETPARAMVALS
  CALL BNOGETPARAMVAL
  IF BNOPARAMFOUND=TRUE THEN
   PARAMWARNINGSACCTTOLIST=BNOPARAMVAL
+
+[* Share Warnings - applies to both donor and recipient
+*]
+ BNOPARAMFIND="ISW"
+ CALL BNOGETPARAMVAL
+ IF BNOPARAMFOUND=TRUE THEN
+   BNOWARNINGSSHARELIST=BNOPARAMVAL
+
+[* Loan Warnings - applies to both donor and recipient
+*]
+ BNOPARAMFIND="ILW"
+ CALL BNOGETPARAMVAL
+ IF BNOPARAMFOUND=TRUE THEN
+   BNOWARNINGSLOANLIST=BNOPARAMVAL
 
 [* Global Count Limit
 *]
@@ -2930,13 +3053,20 @@ PROCEDURE BNOSETPARAMVALS
     END
   END
 
-[**TODO: check why this is not in the CFG]
 [* Validation name types
 *]
  BNOPARAMFIND="VNT"
  CALL BNOGETPARAMVAL
  IF BNOPARAMFOUND=TRUE AND BNOPARAMVAL<>"" THEN
   PARAMVALIDATIONNAMETYPES=BNOPARAMVAL
+
+[* SSN matching name types
+*]
+ BNOPARAMFIND="SSMNT"
+ CALL BNOGETPARAMVAL
+ IF BNOPARAMFOUND=TRUE AND BNOPARAMVAL<>"" THEN
+  PARAMSSNMATCHNAMETYPES=BNOPARAMVAL
+
 
 [* Allow transfers to certificates IF member elects to transfer to a
 ** specific ID
@@ -3055,14 +3185,6 @@ PROCEDURE BNOSETPARAMVALS
     END
   END
 
- BNOPARAMFIND="TNT"
- CALL BNOGETPARAMVAL
- IF BNOPARAMFOUND=TRUE THEN
-  DO
-   PARAMVALIDNAMETYPES=BNOPARAMVAL
-  END
- BNODEBUGMSG="BNOSETPARAMVALS: TNT="+PARAMVALIDNAMETYPES
- CALL BNODEBUGMSGADD
 [* Test parameters
 *]
  BNOPARAMFIND="DEBUGMODE"
@@ -3109,7 +3231,10 @@ PROCEDURE PARAMPOSTPROCESS
 
 [* PowerOn-specific post processing goes here
 *]
- LELISTINPUT=PARAMINELIGACCTSLIST
+ BNOTEXT=PARAMINELIGACCTSLIST
+ CALL BNONLTS
+ LELISTINPUT=BNOTEXT
+
  IF LELISTINPUT="" THEN
   LELISTINPUT="NONE"
  CALL LISTEXPAND
@@ -3146,14 +3271,20 @@ PROCEDURE PARAMPOSTPROCESS
     END
   END
 
- IF PARAMVALIDNAMETYPES="" THEN
-  PARAMVALIDNAMETYPES="NONE"
- LELISTINPUT=PARAMVALIDNAMETYPES
+ LELISTINPUT=PARAMSSNMATCHNAMETYPES
  CALL LISTEXPAND
  FOR TMPLOOP=0 TO BNONAMETYPESMAX
   DO
-   BNOTARGETNAMETYPES(TMPLOOP)=LELIST(TMPLOOP)
+   BNOSSNTARGETNAMETYPES(TMPLOOP)=LELIST(TMPLOOP)
   END
+
+ LELISTINPUT=PARAMVALIDATIONNAMETYPES
+ CALL LISTEXPAND
+ FOR TMPLOOP=0 TO BNONAMETYPESMAX
+  DO
+   VALIDATIONNAMETYPES(TMPLOOP)=LELIST(TMPLOOP)
+  END
+
 [* Update debug mode based on debug parameter and the install date parameter
 *]
  IF PARAMDEBUGMODE<>BNODEBUGMODEUNDEFINED THEN
@@ -3165,8 +3296,10 @@ PROCEDURE PARAMPOSTPROCESS
    ELSE
     BNODEBUGMODE=BNODEBUGMODEOFF
   END
-[* Set the basis for building the transfer 'from' list. If a locator code was passed back
-** in @RGUSERNUM2, and the corresponding SSN could not be found, return an error code. If
+  
+[* Set the basis for building the transfer 'from' list. Return an error code if
+** no locator code was passed back in @RGUSERNUM2, or if a locator code was
+** provided but the corresponding name record or SSN could not be found.
 **
 *]
  BNOLISTBUILDBASIS=BNOLISTBUILDBASISPRIMARY
@@ -3183,7 +3316,7 @@ PROCEDURE PARAMPOSTPROCESS
     END
   END
  BNODEBUGMSG=FORMAT("PARAMPOSTPROCESS - TARGETNAMELOC=999999  ",TARGETNAMELOC)+
-            "BNOLISTBUILDBASIS:"+LISTBUILDBASISCHR(BNOLISTBUILDBASIS)+
+            "BNOLISTBUILDBASIS:"+BNOLISTBUILDBASISCHR(BNOLISTBUILDBASIS)+
             "  RETURNNOTHING:"+BNOTFCHR(RETURNNOTHING)
  CALL BNODEBUGMSGADD
 END [PROCEDURE]
@@ -5304,9 +5437,10 @@ END [PROCEDURE]
 
 PROCEDURE FINDNAMEBYLOC
 [* using the locator code passed back in @RGUSERNUM2, find the name record
+**
 ** PASS    TARGETNAMELOC                  The name record locator to find
-** RETURN  BNONAMEISACCTPRIMARY (boolean) If found was the name the account primary
-** RETURN  BNONAMEISACCTJOINT (boolean)   If found was the name an account level joint
+** RETURN  BNONAMEISACCTPRIMARY (boolean) If found, was the name the account primary
+** RETURN  BNONAMEISACCTJOINT (boolean)   If found, was the name an account level joint
 *]
  BNOTARGETNAMESSN=""
  BNONAMEISACCTPRIMARY=FALSE
@@ -5341,61 +5475,12 @@ PROCEDURE FINDNAMEBYLOC
      FOR EACH LOAN NAME WITH (LOAN NAME:LOCATOR=TARGETNAMELOC)
       DO
        BNOTARGETNAMESSN=LOAN NAME:SSN
-      END UNTIL BNOTARGETNAMESSN<>""
-     IF BNOTARGETNAMESSN="" THEN
-      DO
-       FOR EACH LOAN PLEDGE
-        DO
-         FOR EACH LOAN PLEDGE NAME WITH (LOAN PLEDGE NAME:LOCATOR=TARGETNAMELOC)
-          DO
-           BNOTARGETNAMESSN=LOAN PLEDGE NAME:SSN
-          END UNTIL BNOTARGETNAMESSN<>""
-        END UNTIL BNOTARGETNAMESSN<>""
-      END
-    END UNTIL BNOTARGETNAMESSN<>""
-  END
- IF BNOTARGETNAMESSN="" THEN
-  DO
-   FOR EACH IRS
-    DO
-     FOR EACH IRS NAME WITH (IRS NAME:LOCATOR=TARGETNAMELOC)
-      DO
-       BNOTARGETNAMESSN=IRS NAME:SSN
-      END UNTIL BNOTARGETNAMESSN<>""
-    END UNTIL BNOTARGETNAMESSN<>""
-  END
- IF BNOTARGETNAMESSN="" THEN
-  DO
-   FOR EACH EFT
-    DO
-     FOR EACH EFT NAME WITH (EFT NAME:LOCATOR=TARGETNAMELOC)
-      DO
-       BNOTARGETNAMESSN=EFT NAME:SSN
-      END UNTIL BNOTARGETNAMESSN<>""
-    END UNTIL BNOTARGETNAMESSN<>""
-  END
- IF BNOTARGETNAMESSN="" THEN
-  DO
-   FOR EACH CARD
-    DO
-     FOR EACH CARD NAME WITH (CARD NAME:LOCATOR=TARGETNAMELOC)
-      DO
-       BNOTARGETNAMESSN=CARD NAME:SSN
-      END UNTIL BNOTARGETNAMESSN<>""
-    END UNTIL BNOTARGETNAMESSN<>""
-  END
- IF BNOTARGETNAMESSN="" THEN
-  DO
-   FOR EACH EXTERNALLOAN
-    DO
-     FOR EACH EXTERNALLOAN NAME WITH (EXTERNALLOAN NAME:LOCATOR=TARGETNAMELOC)
-      DO
-       BNOTARGETNAMESSN=EXTERNALLOAN NAME:SSN
+       BNODEBUGMSG="NAME FOUND AT LOAN "+LOAN:ID
       END UNTIL BNOTARGETNAMESSN<>""
     END UNTIL BNOTARGETNAMESSN<>""
   END
 END [PROCEDURE]
 
 #INCLUDE "RB.LISTEXPAND"
-#INCLUDE "BNOLB.SLLISTBUILD.PRO"
+#INCLUDE "BNOLB.SLLISTBUILD.M2M.PRO"
 

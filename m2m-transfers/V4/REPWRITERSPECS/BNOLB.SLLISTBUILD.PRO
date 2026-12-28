@@ -1,19 +1,32 @@
-[* BNOLB.SLLISTBUILD.PRO
+[* BNOLB.SLLISTBUILD.M2M.PRO
 ** Copyright 2023-2026, Jack Henry & Associates
 **
 ** Modification History:
 **   Ver. 1.0.0  01/24/24 10:00 MT TKainz - Original Programming
-**   Ver. 1.1.0  11/02/26 11:30 MT TKainz - Retail Org. name record update
-**               Added ability for transfer 'from' list compiling to be based off a specific name record.
-**                 * If a value is not passed back in @RGUSERNUM2 then the program retains ver. 1
-**                   functionality (list build based solely off Primary member and Pref Access records.
-**                 * If a value IS passed back then program bases the 'from' share/loan list build
-**                   off the SSN of the targeted name record and the relationship to the Preference
-**                   Access records. Reference the LOGIC MAPPING info below.
+**   Ver. 1.1.0  12/28/26 12:00 MT TKainz - Retail Org. name record update
+**               1. Added the ability to build the transfer 'from' list based on
+**                  a specific SSN. When a Retail Org. member logs in, the
+**                  associated Preference record locator code is passed back
+**                  in the @RGUSERNUM2 variable. This locator code is then used
+**                  to locate the corresponding name record and retrieve its SSN.
+**                  Only shares and loans associated with this SSN will be
+**                  included in the donor list per the Logic Mapping table below.
+**
+**                  If no value is passed back in @RGUSERNUM2 (indicating the
+**                  member is not logged in as a Retail Org. member), the program
+**                  retains Version 1 functionality, where the donor list is
+**                  built solely based on the Primary member and associated
+**                  Preference Access records.
+**
+**               2. Added share and loan level warning code handling. Shares/loans
+**                  which have a targeted warning code will not be included in either
+**                  the donor or recipient share/loan list.
+** 
+**               3. Removed any references to External Loans as they were not being
+**                  completed implemented.
 **
 ** These procedures serve the purpose of creating a list of eligible
-** Shares, Loans and/or External Loans based upon how the search
-** parameters are set.
+** Shares and/or Loans based upon how the search parameters are set.
 **
 ** Before calling the procedure 'BNOBUILDSHARELOANLIST', to generate
 ** your required Share/Loan list, 'INCLUDE' this file and the
@@ -26,8 +39,7 @@
 ** the following parameter values must be set as desired before calling
 ** the 'BNOBUILDSHARELOANLISTINIT' procedure followed by the
 ** 'BNOBUILDSHARELOANLIST' procedure to generate the desired list of
-** Shares/Loans. Displaying external loans is independent of this
-** setting. See 'BNOINCLUDEEXTLOANS' below
+** Shares/Loans.
 **
 **   BNOSLTYPE
 **     Set to BNOSLTYPESHARE to target just Shares
@@ -40,8 +52,7 @@
 **     Set to TRUE to include cross-accounts based upon Preference
 **     Access records under the home account. When including
 **     cross-accounts, cross-account Shares/Loans will be targeted based
-**     upon the BNOSLTYPE setting. External Loan records on cross
-**     accounts are not included in the return.
+**     upon the BNOSLTYPE setting. 
 **      EG:       BNOCROSSACCTACCESS=FALSE
 **      DEFAULT:  FALSE
 **
@@ -59,14 +70,6 @@
 **      EG:      BNOEXCLUDESHARETYPELIST="1,2,6-9,12"
 **      DEFAULT: none (no Share or Loans types to be excluded).
 **
-**   BNOINCLUDEEXTLOANS
-**     Set to TRUE to include External Loan records when BNOSLTYPE is
-**     set to BNOSLTYPELOAN or BNOSLTYPESHARELOAN.
-**      * External loans on cross accounts are not included.
-**      * Account tracking record based external loans are not supported.
-**      EG:      BNOINCLUDEEXTLOANS=TRUE
-**      DEFAULT: FALSE
-**
 **   BNOACCESSTYPE
 **     Set to BNOACCESSTYPEIQ (inquiry), BNOACCESSTYPEXFEROUT (transfer out),
 **     BNOACCESSTYPEXFERIN (transfer in) or BNOACCESSTYPEWD (transfer out)
@@ -83,7 +86,7 @@
 **      DEFAULT: 0
 **
 **   BNOINCLUDECLOSED
-**     Set to TRUE to include closed Shares, Loans and External Loans.
+**     Set to TRUE to include closed Shares and Loans.
 **      EG:      TRUE
 **      DEFAULT: FALSE
 **
@@ -92,14 +95,15 @@
 **      EG:      TRUE
 **      DEFAULT: FALSE
 **
-******************************* ADDED FOR VER. 1.1.0 *******************************
+****************************************** ADDED FOR VER. 1.1.0 ******************************************
 **
-**   BNOTARGETNAMETYPES
-**     this array represents the valid name types the program looks for when
+**   BNOSSNTARGETNAMETYPES
+**
+**     This array represents the valid name types the program looks for when
 **     looking for targeted name types under eligible shares and/or loans. This
-**     boolean array is indexed by the name type (NAME:TYPE)
-**      EG:      BNOTARGETNAMETYPES(0)=TRUE Primary name types are valid
-**               BNOTARGETNAMETYPES(1)=TRUE Joint name types are valid
+**     boolean array is indexed by the name type ([share,loan,etc.]NAME:TYPE)
+**      EG:      BNOSSNTARGETNAMETYPES(0)=TRUE Primary name types are valid
+**               BNOSSNTARGETNAMETYPES(1)=TRUE Joint name types are valid
 **      DEFAULT: No defaults - values must be set in the CFG Letter file
 **
 **                   LOGIC MAPPING Used when @RGUSERNUM2 passes back a name locator to target
@@ -117,8 +121,9 @@
 **           |                 |                |  * All non-certificate shares on the alternate account   |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           |    Primary      |  Non-Primary   |  * All shares, loans on home account                     |
-**           |                 |   non-joint    |  * Only shares and loans which have the member’s name    |
-**           |                 |                |    (SSN) under them as an approved name type             |
+**           |                 | Non-Acct Joint |  * Only shares and loans on the alternate account        |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | Acct Lvl Joint  |     None       |  * All non-certificate shares on the home account        |
 **           |-----------------|----------------|----------------------------------------------------------|
@@ -129,8 +134,31 @@
 **           |                 |                |  * All non-certificate shares on the alternate account   |
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | Acct Lvl Joint  |  Non-Primary   |  * All non-certificate shares on the home account        |
-**           |                 |   non-joint    |  * Only shares and loans which have the member’s name    |
-**           |                 |                |    (SSN) under them as an approved name type             |
+**           |                 | Non-Acct Joint |  * Only shares and loans on the alternate account        |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |     None       |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |    Primary     |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * All shares and loans on the alternate account         |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    | Acct Lvl Joint |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     |                |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * All non-certificate shares on the alternate account   |
+**           |-----------------|----------------|----------------------------------------------------------|
+**           |  Non-Primary    |  Non-Primary   |  * Only shares and loans on the home account which have  |
+**           |   Non-Joint     | Non-Acct Joint |    the member’s name(SSN) under them as an approved name |
+**           |                 |                |    type                                                  |
+**           |                 |                |  * Only shares and loans on the alternet account         |
+**           |                 |                |    which have the member’s name(SSN) under them as an    |
+**           |                 |                |    approved name type                                    |
+**           |-----------------|----------------|----------------------------------------------------------|
 **           |-----------------|----------------|----------------------------------------------------------|
 **           | When evaluating an alternate (cross) account, where the targeted SSN does not appear as     |
 **           | a primary or joint name record at the account level, a share or loan will only be added  to |
@@ -144,13 +172,12 @@
 ********************************************************************************
 ** RETURNS
 **  The following data is returned by these procedures: Lists (arrays) of
-**  Shares, Loans and External Loans per the program parameters along with basic
+**  Shares and Loans per the program parameters along with basic
 **  information from the Shares and Loans. Share/Loan information is contained
 **  in arrays which are indexed by the share or loan ordinal (x). There can be
-**  up to 200 shares and/or loans and up to 20 External Loans indexed by this
-**  program. The following values can be referenced once the call to
-**  BNOBUILDSHARELOANLIST has been successfully completed. Array indexing starts
-**  at 1.
+**  up to 200 shares and/or loans indexed by this program. The following values
+**  can be referenced once the call to BNOBUILDSHARELOANLIST has been
+**  successfully completed. Array indexing starts at 1.
 **
 **  Shares:
 **   BNOSHARECOUNT=the number of valid shares found
@@ -177,7 +204,7 @@
 **   BNOSHARECHARGEOFFDATE(x)=SHARE:CHARGEOFFDATE
 **
 **  Loans:
-**   BNOLOANCOUNT=the number of valid Loans found (not incl. ext. Loans)
+**   BNOLOANCOUNT=the number of valid Loans found
 **   BNOTOTALLOANBALANCE=total targeted Loan balances
 **
 **   BNOLOANIQFLAG(x)=account access IQ flag
@@ -205,30 +232,6 @@
 **   BNOLOANCLOSEDATE(x)=LOAN:CLOSEDATE
 **   BNOLOANCHARGEOFFDATE(x)=LOAN:CHARGEOFFDATE
 **
-**  External Loans: (note: cross-account external loans are not included)
-**   BNOEXTLOANCOUNT=the number of valid ext. Loans found
-**   BNOTOTALEXTLOANBALANCE=Total targeted external Loan balances
-**
-**   BNOEXTLOANDESC(x)=EXTERNALLOAN:DESCRIPTION
-**   BNOEXTLOANACCOUNTNUM(x)=EXTERNALLOAN:ACCOUNTNUMBER
-**   BNOEXTLOANLOC(x)=EXTERNALLOAN:LOCATOR
-**   BNOEXTLOANTYPE(x)=EXTERNALLOAN:TYPE
-**   BNOEXTLOANIQFLAG(x)=account access IQ flag
-**   BNOEXTLOANXFEROUTFLAG(x)=account access xfer out flag
-**   BNOEXTLOANXFERINFLAG(x)=account access xfer in flag
-**   BNOEXTLOANWDFLAG(x)=account access WD flag
-**   BNOEXTLOANBALANCE(x)=EXTERNALLOAN:BALANCE
-**   BNOEXTLOANAMOUNTDUE(x)=EXTERNALLOAN:PAYMENTDUE
-**   BNOEXTLOANPIPAYMENT(x)=EXTERNALLOAN:PRINCINTPAYMENT
-**   BNOEXTLOANESCPAYMENT(x)=EXTERNALLOAN:ESCROWPAYMENT
-**   BNOEXTLOANIMPOUNDPAYMENT(x)=EXTERNALLOAN:IMPOUNDPAYMENT
-**   BNOEXTLOANLATEFEE(x)=EXTERNALLOAN:LATECHARGEDUE
-**   BNOEXTLOANDUEDATE(x)=EXTERNALLOAN:DUEDATE
-**   BNOEXTLOANAVAILCREDIT(x)=EXTERNALLOAN:AVAILCREDIT
-**   BNOEXTLOANCREDITLIMIT(x)=EXTERNALLOAN:CREDITLIMIT
-**   BNOEXTLOANPAYMENT(x)=EXTERNALLOAN:PRINCINTPAYMENT+
-**                        EXTERNALLOAN:ESCROWPAYMENT
-**   BNOEXTLOANCLOSEDATE(x)=EXTERNALLOAN:CLOSEDATE
 *]
 
 PROCEDURE BNOBUILDSHARELOANLISTINIT
@@ -243,7 +246,6 @@ PROCEDURE BNOBUILDSHARELOANLISTINIT
  BNOSLCODE(BNOSHARECODECLUB)=BNOTRUE
  BNOEXCLUDESHARETYPELIST="none"
  BNOEXCLUDELOANTYPELIST="none"
- BNOINCLUDEEXTLOANS=BNOFALSE
  BNOINCLUDECLOSED=BNOFALSE
  BNOINCLUDECHARGEDOFF=BNOFALSE
  BNOACCESSTYPE=BNOACCESSTYPEIQ
@@ -277,7 +279,6 @@ PROCEDURE BNOBUILDSHARELOANLISTINIT
  CALL BNOSETUSERHBENABLE                  [PREFERENCE:HBENABLE]
  BNOSYMXINSTANCE=@SYMXINSTANCEID
  BNOSYMXCLIENTNUM=@CLIENTNUMBER
- BNOINCLUDEEXTLOANS=BNOFALSE
  BNOFINDACCTNUM=""
 
  BNOSHARECOUNT=0
@@ -286,17 +287,31 @@ PROCEDURE BNOBUILDSHARELOANLISTINIT
  BNOLOANCOUNT=0
  BNOTOTALLOANBALANCE=$0.00
 
- BNOEXTLOANCOUNT=0
- BNOTOTALEXTLOANBALANCE=$0.00
- BNOINCLUDEEXTLOANS=BNOFALSE
-
  BNOLISTBUILDBASISCHR(BNOLISTBUILDBASISPRIMARY)="by Primary"
  BNOLISTBUILDBASISCHR(BNOLISTBUILDBASISSSN)="by SSN"
+
+ IF BNOWARNINGSSHARELIST="" THEN
+  BNOWARNINGSSHARELIST="none"
+ LELISTINPUT=BNOWARNINGSSHARELIST
+ CALL LISTEXPAND
+ FOR BNOLELISTLOOP=0 TO BNOWARNINGSMAX
+  DO
+   BNOWARNINGSSHARE(BNOLELISTLOOP)=LELIST(BNOLELISTLOOP)
+  END
+
+ IF BNOWARNINGSLOANLIST="" THEN
+  BNOWARNINGSLOANLIST="none"
+ LELISTINPUT=BNOWARNINGSLOANLIST
+ CALL LISTEXPAND
+ FOR BNOLELISTLOOP=0 TO BNOWARNINGSMAX
+  DO
+   BNOWARNINGSLOAN(BNOLELISTLOOP)=LELIST(BNOLELISTLOOP)
+  END
 END
 
 PROCEDURE BNOBUILDSHARELOANLIST
 [* Based upon the program settings, the program branches off to
-** gather Share, Loan, and/or External Loan data.
+** gather Share and/or Loan data.
 **
 ** The logic used to build the share/loan list depends on the BNOLISTBUILDBASIS
 ** value. See detailed header info above.
@@ -311,11 +326,9 @@ PROCEDURE BNOBUILDSHARELOANLIST
  IF BNOSLTYPE=BNOSLTYPELOAN OR BNOSLTYPE=BNOSLTYPESHARELOAN THEN
   DO
    CALL BNOBUILDLOANLIST
-   IF BNOINCLUDEEXTLOANS=BNOTRUE THEN
-    CALL BNOBUILDEXTLOANLIST
   END
 
- BNOSHARELOANCOUNT=BNOSHARECOUNT+BNOLOANCOUNT+BNOEXTLOANCOUNT
+ BNOSHARELOANCOUNT=BNOSHARECOUNT+BNOLOANCOUNT
 END
 
 PROCEDURE BNOBUILDSHARELIST
@@ -327,6 +340,7 @@ PROCEDURE BNOBUILDSHARELIST
  CALL BNOSETEXCLUDESHARELIST
  BNOSHARECOUNT=0
  BNOTOTALSHAREBALANCE=$0.00
+ BNOSLWARNINGFOUND=FALSE
 
  FOR EACH SHARE WITH ((BNOINCLUDECLOSED=BNOTRUE OR
                       (BNOINCLUDECLOSED=BNOFALSE AND
@@ -344,15 +358,72 @@ PROCEDURE BNOBUILDSHARELIST
    BNOACCESSXFERINFLAG=BNOTRUE
    BNOACCESSWDFLAG=BNOTRUE
    BNOALLOWSLFLAG=FALSE
+   BNOSLWARNINGFOUND=FALSE
+
+   BNODEBUGMSG="ASSESSING SHARE:"+ACCOUNT:NUMBER+" S "+SHARE:ID+
+               "  BNOLISTBUILDBASIS:"+BNOLISTBUILDBASISCHR(BNOLISTBUILDBASIS)
+   CALL BNODEBUGMSGADD
+   
+   FOR BNOWARNINGLOOP=1 TO BNOWARNINGSMAX 
+    DO
+     IF BNOWARNINGSSHARE(BNOWARNINGLOOP)=TRUE AND
+        ANYWARNING(SHARE,BNOWARNINGLOOP) THEN
+      DO
+       BNOSLWARNINGFOUND=TRUE
+       BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" share "+SHARE:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+       CALL BNODEBUGMSGADD
+       BNOWARNINGLOOP=BNOWARNINGSMAX
+      END
+    END
+
+   IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN THEN
+    DO
+     BNODEBUGMSG=BNODEBUGMSG+" "+BNOTARGETNAMESSN            
+     CALL BNODEBUGMSGADD
+    END
+   BNODEBUGMSG=FORMAT("BNONAMEISACCTPRIMARY:9  ",BNONAMEISACCTPRIMARY)+
+               FORMAT("BNONAMEISACCTJOINT:9",BNONAMEISACCTJOINT)
+   CALL BNODEBUGMSGADD
+   BNOTARGETNAMEFOUND=FALSE
 
    IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISPRIMARY THEN
-    BNOALLOWSLFLAG=TRUE
-   ELSE IF BNONAMEISACCTPRIMARY=TRUE OR
-           (BNONAMEISACCTJOINT=TRUE AND SHARE:SHARECODE<>2) THEN
+    BNOTARGETNAMEFOUND=TRUE
+   ELSE IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN THEN
+    DO
+     IF BNONAMEISACCTPRIMARY=TRUE OR
+       (BNONAMEISACCTJOINT=TRUE AND SHARE:SHARECODE<>2) THEN
+      DO
+       BNOTARGETNAMEFOUND=TRUE
+
+       BNODEBUGMSG="TARGETNAMEFOUND - ACCT PRIMARY OR ACCT JOINT"
+       CALL BNODEBUGMSGADD
+      END
+     ELSE
+      DO
+       FOR EACH SHARE NAME WITH (SHARE NAME:DEATHDATE=BNODATENULL AND
+      (SHARE NAME:EXPIRATIONDATE=BNODATENULL OR
+       SHARE NAME:EXPIRATIONDATE>SYSTEMDATE) AND
+       SHARE NAME:EFFECTIVEDATE<=SYSTEMDATE)
+        DO
+         IF SHARE NAME:SSN=BNOTARGETNAMESSN AND
+            BNOSSNTARGETNAMETYPES(SHARE NAME:TYPE)=TRUE THEN
+          BNOTARGETNAMEFOUND=TRUE
+        END UNTIL BNOTARGETNAMEFOUND=TRUE
+
+      END [FOR EACH SHARE NAME]
+    END [IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN]
+
+   IF BNOTARGETNAMEFOUND=TRUE AND
+      BNOSLWARNINGFOUND=FALSE THEN
     BNOALLOWSLFLAG=TRUE
 
    IF BNOALLOWSLFLAG=TRUE THEN
-    CALL BNOADDTOSHARELIST
+    DO
+     BNODEBUGMSG="Adding Share to share list"
+     CALL BNODEBUGMSGADD
+     CALL BNOADDTOSHARELIST
+    END
 
   END [FOR EACH SHARE]
 
@@ -487,7 +558,7 @@ PROCEDURE BNOADDCROSSACCOUNTS
 ** PASS    BNOTARGETNAMESSN  Target SSN to match when BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN
 *]
 
- FOR EACH PREFERENCE [WITH (PREFERENCE:LOCATOR=@PREFLOCATOR)]
+ FOR EACH PREFERENCE WITH (PREFERENCE:LOCATOR=@PREFLOCATOR)
   DO
    FOR EACH PREFERENCE ACCESS WITH
     ((PREFERENCE ACCESS:ACCESSTYPE=BNOACCESSRECTYPEXFEROUT OR
@@ -525,6 +596,7 @@ PROCEDURE BNOADDCROSSACCOUNTS
        BNONAMEISALTPRIMARY=FALSE
        BNONAMEISALTJOINT=FALSE
        BNOALLOWSLFLAG=FALSE
+       
        FOR EACH NAME WITH (BNOALLOWSLFLAG=FALSE AND
                            NAME:DEATHDATE=BNODATENULL AND
                           (NAME:EXPIRATIONDATE=BNODATENULL OR NAME:EXPIRATIONDATE>SYSTEMDATE) AND
@@ -534,11 +606,19 @@ PROCEDURE BNOADDCROSSACCOUNTS
                           (NAME:TYPE=0 OR NAME:TYPE=1))
         DO
          BNOALLOWSLFLAG=TRUE
+         BNONAMEISALTPRIMARY=FALSE
+         BNONAMEISALTJOINT=FALSE
+
          IF NAME:TYPE=0 THEN
           BNONAMEISALTPRIMARY=TRUE
          ELSE IF NAME:TYPE=1 THEN
           BNONAMEISALTJOINT=TRUE
+	  
         END UNTIL BNOALLOWSLFLAG=TRUE
+       BNODEBUGMSG="CHECKING CROSS ACCOUNT "+ACCOUNT:NUMBER+".  "+
+                    FORMAT("BNONAMEISALTPRIMARY:9  ",BNONAMEISALTPRIMARY)+
+                    FORMAT("BNONAMEISALTJOINT:9  ",BNONAMEISALTJOINT)
+       CALL BNODEBUGMSGADD
 
        IF BNOCROSSACCTSLTYPE=BNOSLTYPESHARE AND
          (BNOPREFACCESSIDTYPE=2 OR
@@ -554,6 +634,19 @@ PROCEDURE BNOADDCROSSACCOUNTS
                                BNOEXCLUDESHARETYPEALLFLAG=BNOFALSE AND
                                BNOEXCLUDESHARETYPES(SHARE:TYPE)=BNOFALSE)
           DO
+           BNOSLWARNINGFOUND=FALSE
+           FOR BNOWARNINGLOOP=1 TO BNOWARNINGSMAX 
+            DO
+             IF BNOWARNINGSSHARE(BNOWARNINGLOOP)=TRUE AND
+                ANYWARNING(SHARE,BNOWARNINGLOOP) THEN
+	      DO
+               BNOSLWARNINGFOUND=TRUE
+               BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" share "+SHARE:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+               CALL BNODEBUGMSGADD
+	       BNOWARNINGLOOP=BNOWARNINGSMAX
+	      END
+            END
            IF BNOPREFACCESSIDTYPE=2 OR
              (BNOPREFACCESSIDTYPE=0 AND BNOPREFACCESSID=SHARE:ID) THEN
             DO
@@ -582,16 +675,20 @@ PROCEDURE BNOADDCROSSACCOUNTS
                                            SHARE NAME:EFFECTIVEDATE<=SYSTEMDATE)
                   DO
                    IF SHARE NAME:SSN=BNOTARGETNAMESSN AND
-                      BNOTARGETNAMETYPES(SHARE NAME:TYPE)=TRUE THEN
+                      BNOSSNTARGETNAMETYPES(SHARE NAME:TYPE)=TRUE THEN
                     BNOTARGETNAMEFOUND=TRUE
                   END
                 END
               END [ELSE IF PROGRAMVERSIONTOUSE=NEWVERSION]
+             BNODEBUGMSG=FORMAT("ALTACCT  BNOTARGETNAMEFOUND:9",BNOTARGETNAMEFOUND)
+             CALL BNODEBUGMSGADD
+
              IF BNOTARGETNAMEFOUND=TRUE AND
+                BNOSLWARNINGFOUND=FALSE AND
                 BNOSHARECOUNT<BNOSHAREARRAYMAX THEN
               CALL BNOADDTOSHARELIST
             END
-          END
+          END [FOR EACH SHARE]
          UNTIL BNOSHARECOUNT>=BNOSHAREARRAYMAX
         END
        IF BNOCROSSACCTSLTYPE=BNOSLTYPELOAN AND
@@ -608,6 +705,20 @@ PROCEDURE BNOADDCROSSACCOUNTS
                               BNOEXCLUDELOANTYPES(LOAN:TYPE)=BNOFALSE)
 
           DO
+           BNOSLWARNINGFOUND=FALSE
+           FOR BNOWARNINGLOOP=1 TO BNOWARNINGSMAX 
+            DO
+             IF BNOWARNINGSLOAN(BNOWARNINGLOOP)=TRUE AND
+                ANYWARNING(LOAN,BNOWARNINGLOOP) THEN
+	      DO
+               BNOSLWARNINGFOUND=TRUE
+	       BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" loan "+LOAN:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+	       CALL BNODEBUGMSGADD
+	       BNOWARNINGLOOP=BNOWARNINGSMAX 
+	      END
+            END
+
            IF BNOPREFACCESSIDTYPE=2 OR
              (BNOPREFACCESSIDTYPE=1 AND BNOPREFACCESSID=LOAN:ID) THEN
             DO
@@ -634,12 +745,13 @@ PROCEDURE BNOADDCROSSACCOUNTS
                                            LOAN NAME:EFFECTIVEDATE<=SYSTEMDATE)
                   DO
                    IF LOAN NAME:SSN=BNOTARGETNAMESSN AND
-                      BNOTARGETNAMETYPES(LOAN NAME:TYPE)=TRUE THEN
+                      BNOSSNTARGETNAMETYPES(LOAN NAME:TYPE)=TRUE THEN
                     BNOTARGETNAMEFOUND=TRUE
                   END
                 END
               END [IF PROGRAMVERSIONTOUSE=NEWVERSION]
              IF BNOTARGETNAMEFOUND=TRUE AND
+                BNOSLWARNINGFOUND=FALSE AND
                 BNOLOANCOUNT<BNOLOANARRAYMAX THEN
               CALL BNOADDTOLOANLIST
             END
@@ -698,13 +810,50 @@ PROCEDURE BNOBUILDLOANLIST
    BNOACCESSXFERINFLAG=BNOTRUE
    BNOACCESSWDFLAG=BNOTRUE
    BNOALLOWSLFLAG=FALSE
+   BNOTARGETNAMEFOUND=FALSE
+   BNOSLWARNINGFOUND=FALSE
+
+   FOR BNOWARNINGLOOP=1 TO BNOWARNINGSMAX 
+    DO
+     IF BNOWARNINGSSHARE(BNOWARNINGLOOP)=TRUE AND
+        ANYWARNING(LOAN,BNOWARNINGLOOP) THEN
+      DO
+       BNOSLWARNINGFOUND=TRUE
+       BNODEBUGMSG=FORMAT("Acct "+ACCOUNT:NUMBER+" loan "+LOAN:ID+
+                          " WARNING 999 FOUND",BNOWARNINGLOOP)
+       CALL BNODEBUGMSGADD
+       BNOWARNINGLOOP=BNOWARNINGSMAX 
+      END
+    END
 
    IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISPRIMARY THEN
-    BNOALLOWSLFLAG=TRUE
-   ELSE IF BNONAMEISACCTPRIMARY=TRUE THEN
+    BNOTARGETNAMEFOUND=TRUE
+   ELSE IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN THEN
+    DO
+     IF BNONAMEISACCTPRIMARY=TRUE  THEN
+      DO
+       BNOTARGETNAMEFOUND=TRUE
+      END
+     ELSE
+      DO
+       FOR EACH LOAN NAME WITH (LOAN NAME:DEATHDATE=BNODATENULL AND
+      (LOAN NAME:EXPIRATIONDATE=BNODATENULL OR
+       LOAN NAME:EXPIRATIONDATE>SYSTEMDATE) AND
+       LOAN NAME:EFFECTIVEDATE<=SYSTEMDATE)
+        DO
+         IF LOAN NAME:SSN=BNOTARGETNAMESSN AND
+            BNOSSNTARGETNAMETYPES(LOAN NAME:TYPE)=TRUE THEN
+          BNOTARGETNAMEFOUND=TRUE
+        END UNTIL BNOTARGETNAMEFOUND=TRUE
+
+      END [FOR EACH LOAN NAME]
+    END [IF BNOLISTBUILDBASIS=BNOLISTBUILDBASISSSN]
+
+   IF BNOTARGETNAMEFOUND=TRUE THEN
     BNOALLOWSLFLAG=TRUE
 
-   IF BNOALLOWSLFLAG=TRUE THEN
+   IF BNOALLOWSLFLAG=TRUE AND
+      BNOSLWARNINGFOUND=FALSE THEN
     CALL BNOADDTOLOANLIST
   END
  UNTIL BNOLOANCOUNT>=BNOLOANARRAYMAX
@@ -860,53 +1009,6 @@ PROCEDURE BNOFINDLOANACCT
   END
 END
 
-PROCEDURE BNOBUILDEXTLOANLIST
-[* Validate certain aspects of the current External Loan record and if the
-** External Loan record remains eligible, add it to the array
-*]
- BNOEXTLOANCOUNT=0
- BNOTOTALEXTLOANBALANCE=$0.00
- FOR EACH EXTERNALLOAN
-  DO
-   BNOACCESSFLAG=BNOTRUE
-
-   IF EXTERNALLOAN:STATUS=1 OR
-     (BNOINCLUDECLOSED=BNOFALSE AND
-      EXTERNALLOAN:CLOSEDATE<>BNODATENULL) THEN
-    BNOACCESSFLAG=BNOFALSE
-
-   IF BNOACCESSFLAG=BNOTRUE THEN
-    DO
-     BNOEXTLOANCOUNT=BNOEXTLOANCOUNT+1
-
-     BNOEXTLOANDESC(BNOEXTLOANCOUNT)=EXTERNALLOAN:DESCRIPTION
-     BNOEXTLOANACCOUNTNUM(BNOEXTLOANCOUNT)=EXTERNALLOAN:ACCOUNTNUMBER
-     BNOEXTLOANLOC(BNOEXTLOANCOUNT)=EXTERNALLOAN:LOCATOR
-     BNOEXTLOANTYPE(BNOEXTLOANCOUNT)=EXTERNALLOAN:TYPE
-     BNOEXTLOANIQFLAG(BNOEXTLOANCOUNT)=BNOTRUE
-     BNOEXTLOANXFEROUTFLAG(BNOEXTLOANCOUNT)=BNOTRUE
-     BNOEXTLOANXFERINFLAG(BNOEXTLOANCOUNT)=BNOFALSE
-     BNOEXTLOANWDFLAG(BNOEXTLOANCOUNT)=BNOFALSE
-     BNOEXTLOANBALANCE(BNOEXTLOANCOUNT)=EXTERNALLOAN:BALANCE
-     BNOEXTLOANAMOUNTDUE(BNOEXTLOANCOUNT)=EXTERNALLOAN:PAYMENTDUE
-     BNOEXTLOANPIPAYMENT(BNOEXTLOANCOUNT)=EXTERNALLOAN:PRINCINTPAYMENT
-     BNOEXTLOANESCPAYMENT(BNOEXTLOANCOUNT)=EXTERNALLOAN:ESCROWPAYMENT
-     BNOEXTLOANIMPOUNDPAYMENT(BNOEXTLOANCOUNT)=EXTERNALLOAN:IMPOUNDPAYMENT
-     BNOEXTLOANLATEFEE(BNOEXTLOANCOUNT)=EXTERNALLOAN:LATECHARGEDUE
-     BNOEXTLOANDUEDATE(BNOEXTLOANCOUNT)=EXTERNALLOAN:DUEDATE
-     BNOEXTLOANAVAILCREDIT(BNOEXTLOANCOUNT)=EXTERNALLOAN:AVAILCREDIT
-     BNOEXTLOANCREDITLIMIT(BNOEXTLOANCOUNT)=EXTERNALLOAN:CREDITLIMIT
-     BNOEXTLOANPAYMENT(BNOEXTLOANCOUNT)=EXTERNALLOAN:PRINCINTPAYMENT+
-      EXTERNALLOAN:ESCROWPAYMENT
-     BNOEXTLOANCLOSEDATE(BNOEXTLOANCOUNT)=EXTERNALLOAN:CLOSEDATE
-
-     BNOTOTALEXTLOANBALANCE=BNOTOTALEXTLOANBALANCE+
-                            BNOEXTLOANBALANCE(BNOEXTLOANCOUNT)
-    END
-  END
- UNTIL BNOEXTLOANCOUNT>=BNOEXTLOANARRAYMAX
-END
-
 PROCEDURE BNOFINDLOANPMTBUCKETAMT
 [* BNOLOANPAYMENT value from the pre-built loan information array may not
 ** be accurate when loan is delinquent. Some clients may choose not to
@@ -1019,7 +1121,7 @@ PROCEDURE BNOSETUSERHBENABLE
 *]
  BNOUSERHBENABLE=BNOHBENABLEIQ [0 = IQ only (default)]
  FOR EACH PREFERENCE WITH (PREFERENCE:LOCATOR=@PREFLOCATOR)
-  DO
+  DO 
    BNOUSERHBENABLE=PREFERENCE:HBENABLE
   END
 END
